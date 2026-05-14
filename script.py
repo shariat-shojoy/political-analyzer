@@ -120,7 +120,48 @@ def remove_repeated_phrases(text):
 
     return " ".join(result)
 
+from yt_dlp import YoutubeDL
 
+def get_playlist_videos(playlist_url):
+
+    ydl_opts = {
+        "quiet": True,
+        "extract_flat": True
+    }
+
+    with YoutubeDL(ydl_opts) as ydl:
+        info = ydl.extract_info(playlist_url, download=False)
+
+    videos = []
+
+    for entry in info["entries"]:
+        if entry:
+            videos.append({
+                "video_id": entry["id"],
+                "url": f"https://www.youtube.com/watch?v={entry['id']}"
+            })
+
+    return videos
+
+
+def save_indexed_json(index, video_id, source_url, text):
+
+    folder = "playlist_subtitles"
+    Path(folder).mkdir(exist_ok=True)
+
+    file_path = os.path.join(folder, f"{index}_{video_id}.json")
+
+    data = {
+        "index": index,
+        "video_id": video_id,
+        "source_url": source_url,
+        "text": text
+    }
+
+    with open(file_path, "w", encoding="utf-8") as f:
+        json.dump(data, f, ensure_ascii=False, indent=4)
+
+    return file_path
 # ==========================================
 # EXTRACT VIDEO ID
 # ==========================================
@@ -248,36 +289,46 @@ def convert_vtt_to_json(vtt_path, video_id, source_url):
 # MAIN PIPELINE
 # ==========================================
 
-def process_video(url):
+def process_playlist(playlist_url):
 
-    try:
+    videos = get_playlist_videos(playlist_url)
 
-        print(f"\nProcessing:\n{url}")
+    print(f"\nTotal videos: {len(videos)}\n")
 
-        video_id = extract_video_id(url)
+    for i, v in enumerate(videos, start=1):
 
-        print(f"\nVideo ID: {video_id}")
+        print(f"[{i}/{len(videos)}] Processing {v['video_id']}")
 
-        vtt_path = download_subtitle(url, video_id)
+        try:
+            vtt_path = download_subtitle(v["url"], v["video_id"])
 
-        if not vtt_path:
+            if not vtt_path:
+                print("No subtitle found")
+                continue
 
-            print("\nNo subtitle found")
-            return
+            full_text = convert_vtt_to_json(
+                vtt_path,
+                v["video_id"],
+                v["url"]
+            )
 
-        print(f"\nSubtitle File:\n{vtt_path}")
+            # ⚠️ convert_vtt_to_json returns JSON path, not text
+            # so we reload text safely
 
-        json_path = convert_vtt_to_json(
-            vtt_path,
-            video_id,
-            url
-        )
+            with open(full_text, "r", encoding="utf-8") as f:
+                data = json.load(f)
 
-        print(f"\nCompleted:\n{json_path}")
+            file_path = save_indexed_json(
+                i,
+                v["video_id"],
+                v["url"],
+                data["text"]
+            )
 
-    except Exception as e:
+            print("Saved:", file_path)
 
-        print(f"\nError: {e}")
+        except Exception as e:
+            print("Error:", e)
 
 
 # ==========================================
@@ -286,6 +337,6 @@ def process_video(url):
 
 if __name__ == "__main__":
 
-    url = input("Enter YouTube URL: ")
+    playlist_url = input("Enter Playlist URL: ")
 
-    process_video(url)
+    process_playlist(playlist_url)
