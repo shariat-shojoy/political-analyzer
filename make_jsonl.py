@@ -7,10 +7,12 @@ from pathlib import Path
 # CONFIG
 # =========================================================
 
-INPUT_DIR = "playlist_subtitles"
-OUTPUT_DIR = "structured_dataset"
+INPUT_FOLDER = "structured_dataset"
+OUTPUT_FOLDER = "split_structured_json"
 
-Path(OUTPUT_DIR).mkdir(exist_ok=True)
+MAX_ANALYST_WORDS = 350
+
+Path(OUTPUT_FOLDER).mkdir(exist_ok=True)
 
 # =========================================================
 # CLEAN TEXT
@@ -18,70 +20,43 @@ Path(OUTPUT_DIR).mkdir(exist_ok=True)
 
 def clean_text(text):
 
-    patterns = [
+    # remove subtitle noise
+    noise_patterns = [
         r"\[মিউজিক\]",
         r"\[গলা পরিষ্কার করা\]",
+        r"\[হাসি\]",
+        r"\[তালি\]",
         r"&gt;&gt;",
-        r">>",
-        r"\[.*?\]"
+        r"\s+"
     ]
 
-    for p in patterns:
-        text = re.sub(p, " ", text)
-
-    text = re.sub(r"\s+", " ", text)
+    for pattern in noise_patterns:
+        text = re.sub(pattern, " ", text)
 
     return text.strip()
 
-# =========================================================
-# SPLIT QUESTION / ANSWER
-# =========================================================
-
-def split_dialogue(text):
-
-    # Split using >>
-    parts = re.split(r"&gt;&gt;|>>", text)
-
-    cleaned_parts = []
-
-    for p in parts:
-
-        p = clean_text(p)
-
-        if len(p) > 20:
-            cleaned_parts.append(p)
-
-    # Fallback
-    if len(cleaned_parts) < 2:
-
-        return [
-            {
-                "speaker": "Political_Analyst",
-                "text": clean_text(text)
-            }
-        ]
-
-    # First chunk = host
-    host_text = cleaned_parts[0]
-
-    # Remaining = analyst
-    analyst_text = " ".join(cleaned_parts[1:])
-
-    turns = [
-        {
-            "speaker": "Host",
-            "text": host_text
-        },
-        {
-            "speaker": "Political_Analyst",
-            "text": analyst_text
-        }
-    ]
-
-    return turns
 
 # =========================================================
-# PROCESS FILE
+# SPLIT LONG TEXT
+# =========================================================
+
+def split_long_text(text, max_words=350):
+
+    words = text.split()
+
+    chunks = []
+
+    for i in range(0, len(words), max_words):
+
+        chunk = " ".join(words[i:i + max_words])
+
+        chunks.append(chunk)
+
+    return chunks
+
+
+# =========================================================
+# PROCESS SINGLE FILE
 # =========================================================
 
 def process_file(filepath):
@@ -89,41 +64,77 @@ def process_file(filepath):
     with open(filepath, "r", encoding="utf-8") as f:
         data = json.load(f)
 
-    raw_text = data.get("text", "")
+    new_turns = []
 
-    turns = split_dialogue(raw_text)
+    for turn in data["turns"]:
 
-    structured = {
+        speaker = turn["speaker"]
+
+        text = clean_text(turn["text"])
+
+        # ---------------------------------------------
+        # Split only Political_Analyst long responses
+        # ---------------------------------------------
+        if speaker == "Political_Analyst":
+
+            chunks = split_long_text(
+                text,
+                max_words=MAX_ANALYST_WORDS
+            )
+
+            for chunk in chunks:
+
+                new_turns.append({
+                    "speaker": "Political_Analyst",
+                    "text": chunk
+                })
+
+        else:
+
+            new_turns.append({
+                "speaker": speaker,
+                "text": text
+            })
+
+    final_data = {
         "index": data.get("index"),
         "video_id": data.get("video_id"),
         "source_url": data.get("source_url"),
-        "turns": turns
+        "turns": new_turns
     }
 
-    output_path = os.path.join(
-        OUTPUT_DIR,
-        filepath.name
-    )
+    return final_data
 
-    with open(output_path, "w", encoding="utf-8") as f:
-
-        json.dump(
-            structured,
-            f,
-            ensure_ascii=False,
-            indent=2
-        )
-
-    print(f"Processed: {filepath.name}")
 
 # =========================================================
-# MAIN
+# MAIN LOOP
 # =========================================================
 
-files = sorted(Path(INPUT_DIR).glob("*.json"))
+files = sorted(
+    Path(INPUT_FOLDER).glob("*.json"),
+    key=lambda x: int(x.stem)
+)
 
 for file in files:
 
-    process_file(file)
+    try:
 
-print("\nALL FILES COMPLETED")
+        processed_data = process_file(file)
+
+        output_path = Path(OUTPUT_FOLDER) / file.name
+
+        with open(output_path, "w", encoding="utf-8") as f:
+            json.dump(
+                processed_data,
+                f,
+                ensure_ascii=False,
+                indent=2
+            )
+
+        print(f"Processed: {file.name}")
+
+    except Exception as e:
+
+        print(f"Error processing {file.name}: {e}")
+
+print("\nDONE")
